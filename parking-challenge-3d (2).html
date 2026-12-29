@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>تحدي الركن 3D</title>
+<meta name="claude:search" content="لعبة ركن سيارات ثلاثية الأبعاد بالعربية مع أزرار لمس، فيها 20 مرحلة ومرآب سيارات. A 3D car parking game.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#1d2730;color:#fff;font-family:system-ui,Tahoma,sans-serif;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;touch-action:none}
+#hud{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;display:none;gap:6px;justify-content:center;flex-wrap:wrap;padding:8px}
+#hud span{background:#1d2730d9;border-radius:8px;padding:6px 10px;font-size:14px}
+#pad{position:fixed;bottom:env(safe-area-inset-bottom,0px);left:0;right:0;display:none;justify-content:space-between;align-items:flex-end;padding:12px;direction:ltr}
+#pad div div{display:flex;gap:10px;justify-content:center}
+button{font:inherit;border:0;border-radius:12px;background:#ffc62b;color:#1d2730;font-weight:700;padding:12px;margin:4px;touch-action:none}
+#pad button{width:66px;height:66px;font-size:22px;margin:4px 0;background:#ffffffd0;padding:0}
+#pad button.on{background:#ffc62b}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;overflow:auto;background:#1d2730cc;text-align:center;padding:16px;touch-action:auto}
+#ui button{padding:8px 12px}#ui h1{font-size:28px!important}
+#ui h1{font-size:34px;margin:8px;border-bottom:8px dashed #ffc62b;padding-bottom:8px}
+#ui button{min-width:220px}
+.g{display:grid;grid-template-columns:repeat(4,64px);gap:6px}
+#ui .g button,#ui .r button{min-width:0;margin:0}
+.r{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:6px}
+button:disabled{opacity:.4}
+#wheel{display:none;width:140px;height:140px;border-radius:50%;box-sizing:border-box;border:16px solid #222;background:linear-gradient(#0000 43%,#888 43% 57%,#0000 57%);box-shadow:0 0 0 3px #ffc62b;touch-action:none}
+</style></head><body>
+<div id="hud"><div id="info" style="display:contents"></div><span id="sens"></span><button id="tl" style="margin:0;padding:6px 14px">⇦ إشارة</button><button id="tr" style="margin:0;padding:6px 14px">إشارة ⇨</button><button id="gd" style="margin:0;padding:6px 16px">غيار −</button><button id="gu" style="margin:0;padding:6px 16px">غيار +</button><button data-a="lamp" style="margin:0;padding:6px 14px">💡</button><button data-a="view" style="margin:0;padding:6px 14px">📷 الكاميرا</button><button data-a="pause" style="margin:0;padding:6px 14px">إيقاف</button></div>
+<div id="pad"><div><div id="wheel"></div><div id="arrows"><button data-k="l" aria-label="يسار">◀</button><button data-k="r" aria-label="يمين">▶</button></div></div>
+<div><div><button data-k="f" aria-label="تقدّم">▲</button></div><div><button data-k="h" aria-label="فرامل اليد">🅿️</button><button data-k="s" aria-label="فرامل">⛔</button><button data-k="b" aria-label="رجوع">▼</button></div></div></div>
+<div id="ui"><h1>جارٍ التحميل…</h1><p>إذا طال الانتظار فتأكد من اتصال الإنترنت</p></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),PI=Math.PI;
+const CARS=[ // name,width,length,cabin,max,accel,steer,price
+['صغيرة',1.7,3.4,.75,8,6,.68,0],['سيدان',1.9,4.3,.7,9,6,.6,200],['رياضية',2,4.2,.5,13,10,.6,500],['دفع رباعي',2.1,4.5,1,8,5,.55,800],['فاخرة',2,4.7,.7,10,7,.55,1200]];
+const COL=[0xe63946,0x1d6fd1,0xf4f4f4,0x222222,0x2a9d5c,0xffb703];
+let S={open:0,coins:0,car:0,col:0,own:[0],stars:[],best:[],cam:1,ctl:1,wx:0,q:1,trans:0,snd:1,mus:0,vib:1};
+try{Object.assign(S,JSON.parse(localStorage.getItem('park3d')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('park3d',JSON.stringify(S))}catch(e){}};
+
+// spot x, spot z, angle, width margin, length margin, neighbours, walls, movers, cones, name
+const L=[
+[0,6,0,1.8,2,0,0,0,0,'موقف واسع وسهل'],[0,10,0,1.4,1.8,1,0,0,0,'بين سيارتين'],[7,12,0,.9,1.4,1,0,0,0,'موقف ضيق'],[-6,12,0,1.3,1.6,1,0,0,4,'عوائق متعددة'],[10,9,90,1.2,1.5,1,4,0,0,'منعطفات حادة'],
+[-8,11,-90,1.2,1.5,1,2,0,2,'ركن جانبي'],[8,13,45,1.1,1.4,1,1,0,3,'موقف مائل'],[0,13,0,1.1,1.4,1,3,0,2,'البوابة'],[6,12,0,1.1,1.3,1,0,1,0,'سيارة متحركة'],[-10,10,-90,1,1.3,1,3,1,2,'حركة وبوابة'],
+[0,13,0,1,1.2,1,7,0,4,'الممر الضيق'],[9,12,90,.95,1.2,1,5,0,2,'التعرّج'],[-8,13,-45,.9,1.2,1,2,1,4,'زاوية صعبة'],[0,14,0,.9,1.1,1,6,0,5,'المدخل الصغير'],[11,10,90,.85,1.1,1,4,1,3,'تعرّج وحركة'],
+[-11,12,-90,.8,1,1,5,1,4,'المناورة الجانبية'],[7,14,45,.8,1,1,6,1,5,'ساحة مزدحمة'],[0,14,0,.75,.9,1,7,2,5,'ممر وسيارتان'],[10,13,90,.7,.9,1,4,2,4,'تحدي الخبراء'],[-10,13,-90,.6,.8,1,5,2,6,'التحدي الأخير'],
+[0,12,0,1,1.2,1,3,0,4,'ليلة عند البوابة',1],[9,12,90,.95,1.2,1,4,0,2,'مطر وتعرّج',2],[-9,11,-90,.9,1.1,1,2,1,4,'ركن جانبي ليلاً',1],[0,14,0,.8,1,1,7,1,4,'الممر تحت المطر',2],[10,13,90,.7,.9,1,5,2,5,'تحدي العاصفة',2]];
+const W=[[],[[-10,-4,16,1]],[[10,-4,16,1]],[[-12,-4,12,1],[12,-4,12,1]],[[-6,-9,24,1],[6,0,24,1]],[[6,-9,24,1],[-6,0,24,1]],[[-11,-5,15,1],[11,-5,15,1]],[[-4.5,-7,1,10],[4.5,-7,1,10]]];
+const CONES=[[-7,-13],[7,-12],[-9,4],[10,3],[-3,2.5],[13,-7]];
+const TH=[[0x9fd3f0,0x555c63,1],[0xf2a65a,0x5c5456,.8],[0x101a33,0x333a44,.35],[0xe9d3a3,0x8a7a62,1]];
+
+let R,scene,cam,car,obs,spot,P,lv=0,state='menu',keys={},hits,time,hold,cool,last=0,boxG;
+const mats={};
+const mat=(c,e)=>mats[c+'_'+(e||0)]||(mats[c+'_'+(e||0)]=new THREE.MeshStandardMaterial({color:c,roughness:.45,metalness:.25,emissive:e||0}));
+function box(p,w,h,l,c,x,y,z,e){const m=new THREE.Mesh(boxG,mat(c,e));m.scale.set(w,h,l);m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;p.add(m);return m}
+function makeCar(t,c){const g=new THREE.Group(),[,w,l,h]=CARS[t],y=.95,top=y+h,rb=-l*(t==3?.46:.33),rt=-l*(t==3?.43:t==2?.16:.23),ft=l*.05,fb=l*.22;
+box(g,w,.5,l*.96,c,0,.68,0);box(g,w*1.02,.22,l*.99,0x1b1b1f,0,.45,0);
+for(const e of[-1,1])box(g,w*.96,.24,.14,c,0,.58,e*l*.49);
+box(g,w*.8,.07,l*.24,c,0,.95,l*.35);
+const sh=new THREE.Shape();sh.moveTo(rb,y);sh.lineTo(rt,top);sh.lineTo(ft,top);sh.lineTo(fb,y);
+const glass=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:w*.88,bevelEnabled:false}),new THREE.MeshStandardMaterial({color:0x6fa8c9,transparent:true,opacity:.38,metalness:.8,roughness:.1,depthWrite:false}));
+glass.rotation.y=-PI/2;glass.position.x=w*.44;g.add(glass);
+box(g,w*.9,.08,ft-rt+.1,c,0,top,(ft+rt)/2);
+const bar=(x,y1,z1,y2,z2)=>{const m=box(g,.08,Math.hypot(y2-y1,z2-z1),.08,c,x,(y1+y2)/2,(z1+z2)/2);m.rotation.x=Math.atan2(z2-z1,y2-y1)};
+const tire=new THREE.CylinderGeometry(.39,.39,.28,18),rim=new THREE.CylinderGeometry(.23,.23,.3,12);
+g.userData={glass,front:[]};
+for(const x of[-1,1]){const X=x*w*.44;bar(X,y,fb,top,ft);bar(X,y,rb,top,rt);bar(X,y,(rt+ft)/2,top,(rt+ft)/2);
+box(g,.22,.16,.14,c,x*(w/2+.1),1.08,fb-.1);box(g,.02,.45,.03,0x222222,x*(w/2+.005),.72,0);box(g,.04,.05,.22,0xdddddd,x*(w/2+.01),.82,-l*.08);
+box(g,w*.22,.14,.06,0xfff4c2,x*w*.32,.75,l*.49+.07,0x887744);box(g,w*.24,.13,.06,0xaa0000,x*w*.32,.75,-l*.49-.07,0x440000);
+for(const z of[-1,1]){const wh=new THREE.Group();for(const [geo,col] of[[tire,0x111111],[rim,0xc9ced4]]){const m=new THREE.Mesh(geo,mat(col));m.rotation.z=PI/2;m.castShadow=true;wh.add(m)}
+box(wh,.32,.07,.36,0x555a60,0,0,0);wh.position.set(x*w/2,.39,z*l*.31);g.add(wh);if(z>0)g.userData.front.push(wh)}
+const sx=x*w*.22;box(g,w*.3,.14,.45,0x7a4a2e,sx,.98,-l*.1);box(g,w*.3,.55,.13,0x7a4a2e,sx,1.2,-l*.1-.28)}
+box(g,w*.36,.17,.04,0x222222,0,.72,l*.49+.07);for(const e of[-1,1])box(g,.5,.13,.02,0xffffff,0,.54,e*(l*.49+.08));
+box(g,w*.84,.18,.36,0x23262b,0,1.01,fb-.25);box(g,.3,.13,.03,0x123a55,0,1.06,fb-.44,0x1d6f99);box(g,.24,.09,.04,0x111111,0,top-.14,ft);
+const dx=w*.22,ey=y+h*.72,sw=new THREE.Group(),ring=new THREE.Mesh(new THREE.TorusGeometry(.17,.028,8,24),mat(0x15151a));
+sw.add(ring);box(sw,.32,.04,.03,0x15151a,0,0,0);sw.position.set(dx,ey-.34,fb-.52);g.add(sw);
+Object.assign(g.userData,{wheel:sw,eye:[dx,ey,-l*.08]});
+if(t==2)box(g,w,.07,.38,c,0,1.12,-l/2+.25);return g}
+function ob(mesh,x,z,w,l,a,mv){mesh.position.x=x;mesh.position.z=z;mesh.rotation.y=a;scene.add(mesh);const o={mesh,x,z,w,l,a,mv};obs.push(o);return o}
+function block(w,h,l,c){const g=new THREE.Group();box(g,w,h,l,c,0,h/2,0);return g}
+function load(i){
+lv=i;const [sx,sz,deg,mw,ml,nb,wi,mov,nc]=L[i],a=deg*PI/180,th=(WX=S.wx||L[i][10]||0)==1?TH[2]:WX==2?[0x66727e,0x3a4048,.45]:TH[Math.floor(i/5)],[,cw,cl]=CARS[S.car];
+scene=new THREE.Scene();scene.background=new THREE.Color(th[0]);scene.fog=new THREE.Fog(th[0],60,120);obs=[];
+scene.add(new THREE.HemisphereLight(0xffffff,0x444455,.65*th[2]+.2));
+const sun=new THREE.DirectionalLight(0xfff0d8,th[2]);sun.position.set(-15,30,10);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera,{left:-30,right:30,top:30,bottom:-30});scene.add(sun);
+box(scene,90,.2,100,0x7b8085,0,-.25,0);const cv=document.createElement('canvas');cv.width=cv.height=128;const cx=cv.getContext('2d');cx.fillStyle='#ccc';cx.fillRect(0,0,128,128);for(let n=0;n<2600;n++){const q=150+Math.random()*105|0;cx.fillStyle=`rgb(${q},${q},${q})`;cx.fillRect(Math.random()*128,Math.random()*128,2,2)}
+const tx=new THREE.CanvasTexture(cv);tx.wrapS=tx.wrapT=THREE.RepeatWrapping;tx.repeat.set(9,12);const wet=WX==2;
+box(scene,36,.2,48,th[1],0,-.1,0).material=new THREE.MeshStandardMaterial({color:th[1],map:tx,roughness:wet?.12:.92,metalness:wet?.7:0});
+for(const [x,z,w,l] of[[-18.5,0,1,49],[18.5,0,1,49],[0,-24.5,36,1],[0,24.5,36,1]])ob(block(w,.5,l,0xbfc3c7),x,z,w,l,0);
+for(let k=0;k<10;k++){const z=-22+k*5,side=k%2?1:-1;
+box(scene,6,4+(k*7)%6,4,[0xc97b63,0x7d8ca3,0xd9b98a,0x8a6f9e][k%4],side*29.5,2+(k*7)%6/2,z);
+box(scene,.3,2,.3,0x6b4226,-side*21,1,z);box(scene,2,2,2,0x2f7d3a,-side*21,3,z);
+box(scene,.15,4,.15,0x333333,side*19.6,2,z+2);box(scene,.7,.25,.7,0xffffcc,side*19.6,4,z+2,th[2]<.5?0xffee88:0)}
+box(scene,.15,2,.15,0x888888,-17,1,-18);box(scene,1.4,1.4,.15,0x1d6fd1,-17,2.5,-18);
+spot={x:sx,z:sz,a,w:cw+mw,l:cl+ml};
+const sg=new THREE.Group();sg.position.set(sx,.02,sz);sg.rotation.y=a;scene.add(sg);
+spot.floor=box(sg,spot.w,.01,spot.l,0x1f9d63,0,0,0);
+for(const s of[-1,1]){box(sg,.15,.03,spot.l,0xffffff,s*spot.w/2,.01,0);box(sg,spot.w,.03,.15,0xffffff,0,.01,s*spot.l/2)}
+const local=(x,z)=>[sx+x*Math.cos(a)+z*Math.sin(a),sz-x*Math.sin(a)+z*Math.cos(a)];
+if(nb){for(const s of[-1,1]){const p=local(s*(spot.w/2+1.1),0);ob(makeCar(1,COL[(i+s+7)%6]),p[0],p[1],1.9,4.3,a)}
+const p=local(0,spot.l/2+.6);ob(block(spot.w,.8,.4,0xd9d9d9),p[0],p[1],spot.w,.4,a)}
+for(const [x,z,w,l] of W[wi])ob(block(w,1,l,0xb85c38),x,z,w,l,0);
+for(const [x,z] of CONES.slice(0,nc)){const g=new THREE.Group(),m=new THREE.Mesh(new THREE.ConeGeometry(.4,1,12),mat(0xff6a00));m.position.y=.5;m.castShadow=true;g.add(m);ob(g,x,z,.7,.7,0)}
+for(let k=0;k<mov;k++){const z=k?-14.5:(wi==4||wi==5?-4.5:1.5);ob(makeCar(0,COL[5-k]),0,z,1.7,3.4,PI/2,{amp:11,t:k?PI/2:PI,v:.6+i*.01})}
+car=makeCar(S.car,COL[S.col]);scene.add(car);
+const es=new THREE.Scene();es.background=new THREE.Color(th[0]);for(let n=0;n<8;n++){const b=box(es,3,3+n%3*3,3,n%2?0xffffff:0x667788,Math.sin(n*.8)*14,1,Math.cos(n*.8)*14,n%2?0x666666:0)}box(es,60,1,60,0x333333,0,-5,0);
+if(env)env.dispose();const pm=new THREE.PMREMGenerator(R);env=pm.fromScene(es,.04);pm.dispose();scene.environment=env.texture;
+sun.castShadow=!!S.q;R.setPixelRatio(S.q?Math.min(devicePixelRatio,1.5):1);size();
+lamp=new THREE.SpotLight(0xfff2cc,2,28,.6,.5);lamp.position.set(0,1,CARS[S.car][2]/2);lamp.target.position.set(0,0,12);car.add(lamp,lamp.target);lamp.visible=th[2]<.6;
+rain=null;if(WX==2){const a=new Float32Array(2400);for(let n=0;n<2400;n+=3){a[n]=Math.random()*40-20;a[n+1]=Math.random()*18;a[n+2]=Math.random()*40-20}const gm=new THREE.BufferGeometry();gm.setAttribute('position',new THREE.BufferAttribute(a,3));rain=new THREE.Points(gm,new THREE.PointsMaterial({color:0xaaccff,size:.12}));scene.add(rain)}
+const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(16*4*3),3));guide=new THREE.LineSegments(gg,new THREE.LineBasicMaterial({color:0xffee33}));guide.frustumCulled=false;scene.add(guide);amb=[];for(const e of[-1,1]){box(scene,3.6,.02,100,0x333a42,e*24.2,-.14,0);
+if(S.q)for(const n of[0,1]){const m=makeCar((n*2+(e>0?1:0))%5,COL[(i+n*2+e+6)%6]);m.position.set(e*24.2,-.13,n*28-14);m.rotation.y=e>0?0:PI;scene.add(m);amb.push({m,v:e*(5+n)})}
+for(const n of[0,1]){const m=new THREE.Group(),c=COL[(i+n+(e>0?3:0))%6],legs=[-1,1].map(q=>box(m,.18,.7,.18,0x222233,q*.13,.35,0));box(m,.5,.7,.3,c,0,1.05,0);box(m,.32,.32,.32,0xe0b088,0,1.58,0);m.position.set(e*(19.3+n*.7),0,n*22-11);const v=(n?-1:1)*1.3;m.rotation.y=v>0?0:PI;scene.add(m);amb.push({m,v,legs})}}
+city(th);ST=0;wa=0;gear=1;sig=0;shown='';P.m=0;car.rotation.order='YXZ';blink=[1,-1].map(e=>{const g=new THREE.Group();for(const f of[-1,1])box(g,.16,.14,.16,0xffaa00,e*CARS[S.car][1]/2,.82,f*CARS[S.car][2]*.47,0xff8800);g.visible=false;car.add(g);return g});
+P={x:0,z:-19,h:0,v:0,w:cw,l:cl};hits=0;time=0;hold=0;cool=0;keys={};place()}
+function place(){car.position.set(P.x,0,P.z);car.rotation.y=P.h}
+function corners(o){const s=Math.sin(o.a),c=Math.cos(o.a),r=[];for(const [i,j] of[[1,1],[1,-1],[-1,-1],[-1,1]]){const x=i*o.w/2,z=j*o.l/2;r.push([o.x+x*c+z*s,o.z-x*s+z*c])}return r}
+function overlap(a,b){const A=corners(a),B=corners(b);for(const g of[a.a,a.a+PI/2,b.a,b.a+PI/2]){const x=Math.sin(g),z=Math.cos(g),pr=p=>p.map(q=>q[0]*x+q[1]*z),m=pr(A),n=pr(B);if(Math.max(...m)<Math.min(...n)||Math.max(...n)<Math.min(...m))return false}return true}
+const me=()=>({x:P.x,z:P.z,a:P.h,w:P.w,l:P.l});
+function step(dt){
+const C=CARS[S.car];time+=dt;cool-=dt;
+for(const o of obs)if(o.mv){const t=o.mv.t+dt*o.mv.v,x=Math.sin(t)*o.mv.amp,old=o.x;o.x=x;if(overlap(o,me()))o.x=old;else{o.mv.t=t;o.mesh.position.x=x}}
+const old={x:P.x,z:P.z,h:P.h,m:P.m},v0=P.v;
+if(S.ctl){if(!held)wa*=Math.pow(.05,dt);ST=-wa/150}else ST+=((keys.l?1:0)-(keys.r?1:0)-ST)*Math.min(1,8*dt);
+if(keys.h)P.v-=Math.sign(P.v)*Math.min(Math.abs(P.v),9*dt);
+const man=S.trans,f=man?keys.f&&gear>0:keys.f,b=man?keys.f&&gear<0:keys.b;
+if(man&&keys.b)P.v-=Math.sign(P.v)*Math.min(Math.abs(P.v),16*dt);
+if(f){if(man&&P.v>C[4]*[.35,.65,1][gear-1])P.v*=Math.pow(.35,dt);else P.v+=C[5]*(man?[1.2,.85,.6][gear-1]:1)*dt*(P.v<0?2:1)}
+if(b)P.v-=C[5]*dt*(P.v>0?2:.8);
+if(!f&&!b)P.v*=Math.pow(.25,dt);
+if(keys.s){P.v-=Math.sign(P.v)*Math.min(Math.abs(P.v),16*dt)}
+P.v=Math.max(-C[4]*.5,Math.min(C[4],P.v));
+P.h+=P.v/(P.l*.62)*Math.tan(ST*C[6])*dt;
+P.m+=(P.h-P.m)*Math.min(1,dt*(keys.h?1.8:WX==2?4:12));P.x+=Math.sin(P.m)*P.v*dt;P.z+=Math.cos(P.m)*P.v*dt;
+if(Math.abs(P.h-P.m)>.12&&Math.abs(P.v)>3.5&&Math.random()<dt*14)beep(700+Math.random()*300,.12,'sawtooth',.035);
+const k=Math.min(1,8*dt),acc=(P.v-v0)/dt;car.rotation.x+=(Math.max(-.05,Math.min(.05,-acc*.004))-car.rotation.x)*k;car.rotation.z+=(Math.max(-.07,Math.min(.07,ST*P.v*P.v*.0009))-car.rotation.z)*k;
+bt+=dt;const on=bt%.8<.4;blink.forEach((g,i)=>{const v=sig==(i?-1:1)&&on;if(v&&!g.visible)beep(1800,.03,'square',.04);g.visible=v});
+const gl=gearName();if(gl!=shown){if(shown)beep(110,.12,'square',.07);shown=gl}
+const m=me();
+if(obs.some(o=>overlap(m,o))){Object.assign(P,old);if(cool<=0&&Math.abs(P.v)>.5){hits++;cool=1;beep(90,.3,'square',.2);if(S.vib&&navigator.vibrate)navigator.vibrate(150);if(hits>=5)return lose()}P.v*=-.25}
+place();
+const s=Math.sin(spot.a),c=Math.cos(spot.a);
+const inside=corners(me()).every(([x,z])=>{const dx=x-spot.x,dz=z-spot.z;return Math.abs(dx*c-dz*s)<spot.w/2&&Math.abs(dx*s+dz*c)<spot.l/2});
+spot.floor.material=mat(inside?0xffc62b:0x1f9d63);
+hold=inside&&Math.abs(P.v)<.2?hold+dt:0;if(hold>1)win()}
+const score=()=>Math.max(100,Math.round(1000-hits*150-time*3));
+let AC,eng,gain,note=0;
+function audio(){if(AC){AC.resume();return}try{AC=new(window.AudioContext||window.webkitAudioContext)();eng=AC.createOscillator();eng.type='sawtooth';gain=AC.createGain();gain.gain.value=0;const f=AC.createBiquadFilter();f.frequency.value=300;eng.connect(f);f.connect(gain);gain.connect(AC.destination);eng.start()}catch(e){AC=null}}
+function beep(f,d,type,v,w){if(!AC||!S.snd)return;const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime+(w||0);o.type=type||'sine';o.frequency.value=f;g.gain.setValueAtTime(v||.1,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+d)}
+setInterval(()=>{if(AC&&S.mus)beep([262,330,392,330,294,349,440,349][note++%8],.35,'triangle',.04)},380);
+function ui(html){$('ui').innerHTML=html;$('ui').style.display=html?'flex':'none';const on=!html;held=false;$('gu').style.display=$('gd').style.display=S.trans?'':'none';$('wheel').style.display=S.ctl?'block':'none';$('arrows').style.display=S.ctl?'none':'flex';$('pad').style.display=$('hud').style.display=on?'flex':'none';keys={};document.querySelectorAll('#pad button').forEach(b=>b.classList.remove('on'))}
+const btn=(a,t,dis)=>`<button data-a="${a}" ${dis?'disabled':''}>${t}</button>`;
+const total=()=>S.stars.reduce((s,x)=>s+(x||0),0);
+const screens={
+menu:()=>`<h1>تحدي الركن 3D</h1><p>🪙 ${S.coins} | ⭐ ${total()} من ${L.length*3}</p>${btn('play','ابدأ اللعب')}${btn('levels','اختيار المرحلة')}${btn('garage','المرآب واختيار السيارة')}${btn('settings','الإعدادات')}${btn('snd','الصوت: '+(S.snd?'مفعّل':'متوقف'))}`,
+levels:()=>`<h2>المراحل</h2><div class="g">${L.map((l,i)=>btn('L'+i,(i+1)+'<br><small>'+('★'.repeat(S.stars[i]||0)||'—')+'</small>',i>S.open)).join('')}</div>${btn('menu','رجوع')}`,
+garage:()=>`<h2>المرآب 🪙 ${S.coins}</h2>${CARS.map((c,i)=>btn('C'+i,c[0]+' — '+(S.car==i?'مختارة ✓':S.own.includes(i)?'اختر':c[7]+' 🪙')+`<br><small>السرعة ${c[4]} | التسارع ${c[5]} | الطول ${c[2]} م</small>`,!S.own.includes(i)&&S.coins<c[7])).join('')}<div class="r">${COL.map((c,i)=>`<button data-a="K${i}" aria-label="لون ${i+1}" style="background:#${c.toString(16).padStart(6,'0')};width:44px;height:44px;border:${S.col==i?'4px solid #ffc62b':'0'}"></button>`).join('')}</div>${btn('menu','رجوع')}`,
+settings:()=>`<h2>الإعدادات</h2>${btn('snd','المؤثرات: '+(S.snd?'مفعّلة':'متوقفة'))}${btn('mus','الموسيقى: '+(S.mus?'مفعّلة':'متوقفة'))}${btn('vib','الاهتزاز: '+(S.vib?'مفعّل':'متوقف'))}${btn('trans','ناقل الحركة: '+(S.trans?'يدوي':'أوتوماتيكي'))}${btn('ctl','التوجيه: '+(S.ctl?'مقود':'أزرار'))}${btn('wx','الطقس: '+['حسب المرحلة','ليل','مطر'][S.wx])}${btn('q','الجودة: '+(S.q?'عالية':'منخفضة'))}<p>▲ تقدّم، ▼ رجوع، ⛔ فرامل، ◀ ▶ توجيه.<br>أدخل السيارة كاملة في المربع الأخضر ثم توقف ثانية واحدة.</p>${btn('menu','رجوع')}`};
+if(S.stars[19]&&S.open<20)S.open=20;
+let cur='menu';
+function show(n){cur=n;state='menu';ui(screens[n]())}
+function start(i){load(i);state='intro';ui(`<h2>المرحلة ${i+1}: ${L[i][9]}</h2><p>اركن داخل المربع الأخضر.<br>خمس اصطدامات تعني الخسارة.</p>${btn('go','انطلق')}${btn('menu','القائمة')}`)}
+function win(){state='end';const sc=score(),st=hits==0?3:hits<3?2:1,coins=st*50;S.coins+=coins;S.stars[lv]=Math.max(st,S.stars[lv]||0);S.best[lv]=Math.max(sc,S.best[lv]||0);S.open=Math.max(S.open,Math.min(L.length-1,lv+1));save();
+[523,659,784,1047].forEach((f,i)=>beep(f,.4,'triangle',.2,i*.15));
+ui(`<h2>ممتاز! لقد ركنت السيارة بنجاح!</h2><h1>${'★'.repeat(st)}${'☆'.repeat(3-st)}</h1><p>النتيجة: ${sc}<br>أفضل نتيجة: ${S.best[lv]}<br>الاصطدامات: ${hits}<br>ربحت ${coins} 🪙</p>${lv<L.length-1?btn('L'+(lv+1),'المرحلة التالية'):'<p>🏆 أنهيت كل المراحل!</p>'}${btn('L'+lv,'إعادة المحاولة')}${btn('menu','القائمة')}`);
+for(let i=0;i<40;i++){const d=document.createElement('i');d.style.cssText=`position:fixed;top:-10px;left:${Math.random()*100}%;width:8px;height:12px;background:hsl(${i*47},90%,60%)`;$('ui').appendChild(d);if(d.animate)d.animate([{transform:'none'},{transform:`translateY(110vh) rotate(${i*90}deg)`}],{duration:1500+Math.random()*1500,fill:'forwards'})}}
+let winTex;
+function lines(list,c){const im=new THREE.InstancedMesh(boxG,mat(c),list.length),o=new THREE.Object3D();list.forEach(([x,y,z,w,l],i)=>{o.position.set(x,y,z);o.scale.set(w,.02,l);o.updateMatrix();im.setMatrixAt(i,o.matrix)});im.receiveShadow=true;scene.add(im)}
+function city(th){
+if(!winTex){const c=document.createElement('canvas');c.width=64;c.height=128;const q=c.getContext('2d');q.fillStyle='#fff';q.fillRect(0,0,64,128);for(let y=6;y<118;y+=16)for(let x=6;x<60;x+=14){q.fillStyle=(x*7+y)%5?'#4a6075':'#ffe9a0';q.fillRect(x,y,9,10)}q.fillStyle='#333';q.fillRect(24,114,16,14);winTex=new THREE.CanvasTexture(c)}
+const night=th[2]<.6,cols=[0xd9a47c,0x9fb4c7,0xe8d8b0,0xb58fa8,0x8fb59a,0xc96f5a];let n=0;
+for(const [x,z] of[...[-36,-27,-18,-9,0,9,18,27,36].flatMap(x=>[[x,37],[x,-38]]),...[-24,-12,0,12,24].flatMap(z=>[[38,z],[-38,z]])]){const h=5+(n*7)%12,m=new THREE.Mesh(boxG,new THREE.MeshStandardMaterial({color:cols[n%6],map:winTex,emissive:night?0x777755:0,emissiveMap:winTex,roughness:.7}));m.scale.set(7,h,7);m.position.set(x,h/2-.15,z);scene.add(m);box(scene,7.4,.4,7.4,0x555a62,x,h,z).castShadow=false;n++}
+const d=[],side=[];
+for(const e of[-1,1]){box(scene,90,.02,5,0x333a42,0,-.13,e*29);for(let x=-42;x<=42;x+=5)d.push([x,-.11,e*29,2,.18]);for(let z=-45;z<=45;z+=5)d.push([e*24.2,-.12,z,.18,2]);
+for(let k=-2;k<=2;k++)d.push([k*1.1,-.1,e*29,.6,4.4]);side.push([0,-.12,e*32.6,90,2.2]);for(let z=-20;z<=20;z+=3.4)side.push([e*15.8,.01,z,3.6,.08])}
+lines(d,0xf2f2f2);lines(side,0xb8bcc0);
+lines([[-13,.015,-18,1,1],[13,.015,19,1,1],[5,.015,-22,1,1]],0x2b2f33);
+if(!S.q)return;
+for(const e of[-1,1]){const m=makeCar(e>0?1:3,COL[e>0?5:1]);m.rotation.y=e*PI/2;m.position.set(e*9,-.12,e*27.8);scene.add(m);amb.push({m,v:e*7,x:true});
+for(const k of[-1,1]){const p=makeCar((k+e+4)%5,COL[(k+e*2+6)%6]);p.rotation.y=PI/2;p.position.set(k*17+e*3,-.12,e*31);scene.add(p)}}}
+function lose(){state='end';ui(`<h2>حاول مرة أخرى!</h2><p>اصطدمت خمس مرات.</p>${btn('L'+lv,'إعادة المحاولة')}${btn('menu','القائمة')}`)}
+function pause(){if(state!='play')return;state='pause';ui(`<h2>متوقفة مؤقتاً</h2>${btn('go','متابعة')}${btn('L'+lv,'إعادة المرحلة')}${btn('menu','القائمة')}`)}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,n=+a.slice(1);audio();beep(600,.08);
+if(a=='pause')return pause();if(a=='lamp'){lamp.visible=!lamp.visible;return}if(a=='view'){S.cam=(S.cam+1)%6;save();return}
+if(a=='play')start(S.open);else if(a=='go'){state='play';ui('')}
+else if(a[0]=='L'&&a!='levels')start(n);
+else if(a[0]=='C'){if(!S.own.includes(n)){if(S.coins<CARS[n][7])return;S.coins-=CARS[n][7];S.own.push(n)}S.car=n;save();show('garage')}
+else if(a[0]=='K'){S.col=n;save();show('garage')}
+else if(['snd','mus','vib','ctl','q','wx','trans'].includes(a)){S[a]=(S[a]+1)%(a=='wx'?3:2);save();show(cur)}
+else show(a)});
+document.querySelectorAll('#pad button').forEach(b=>{const k=b.dataset.k,set=v=>{keys[k]=v;b.classList.toggle('on',v)};
+b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);set(true);if(k=='s'&&Math.abs(P.v)>2)beep(1200,.25,'sawtooth',.05)};
+b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>set(false)});
+const KM={ArrowUp:'f',ArrowDown:'b',ArrowLeft:'l',ArrowRight:'r',' ':'s'};
+onkeydown=e=>{if(KM[e.key])keys[KM[e.key]]=true};onkeyup=e=>{if(KM[e.key])keys[KM[e.key]]=false};
+oncontextmenu=e=>e.preventDefault();
+document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();if(AC)AC.suspend()}else if(AC)AC.resume()});
+let hudT=0;
+function frame(t){requestAnimationFrame(frame);const dt=Math.min(.04,(t-last)/1000||0);last=t;
+if(state=='play')step(dt);
+if(AC){gain.gain.value=state=='play'&&S.snd?.06:0;eng.frequency.value=[55,45,72,34,40][S.car]+Math.abs(P.v)*14}
+if(state!='pause')for(const o of amb){if(o.x)o.m.position.x=((o.m.position.x+o.v*dt+135)%90)-45;else o.m.position.z=((o.m.position.z+o.v*dt+90)%60)-30;if(o.legs)o.legs.forEach((g,n)=>g.rotation.x=Math.sin(t/160+n*PI)*.5)}
+wh.style.transform=`rotate(${wa}deg)`;view();if(state=='play'&&(hudT+=dt)>.15){hudT=0;$('info').innerHTML=`<span>المرحلة ${lv+1}</span><span>النقاط ${score()}</span><span>الاصطدامات ${hits}/5</span><span>${Math.round(Math.abs(P.v)*3.6)} كم/س</span><span>الغيار ${gearName()}</span>`}}
+const V=(x,y,z)=>new THREE.Vector3(x,y,z),mini=new THREE.PerspectiveCamera(50,1,1,100);
+function view(){const m=state=='menu'||state=='intro'?0:S.cam,u=car.userData,steer=ST,fx=Math.sin(P.h),fz=Math.cos(P.h);
+for(const w of u.front)w.rotation.y=steer*CARS[S.car][6];u.wheel.rotation.z=-steer*1.8;u.glass.visible=m!=2;
+const fov=m==2?78:m==4?70:55,inn=m==2||m==4;cam.up.set(0,1,0);if(rain){const a=rain.geometry.attributes.position;for(let n=1;n<a.array.length;n+=3)a.array[n]=(a.array[n]+17.6)%18;a.needsUpdate=true;rain.position.set(P.x,0,P.z)}extras();if(cam.fov!=fov){cam.fov=fov;cam.near=inn?.08:.5;cam.updateProjectionMatrix()}
+if(m==2){car.updateMatrixWorld();const [x,y,z]=u.eye,d=P.v<-.3?-1:1;cam.position.copy(car.localToWorld(V(x,y,z)));cam.lookAt(car.localToWorld(V(x*.5,y-(d<0?.5:.32),z+d*4)))}
+else if(m==3){cam.up.set(fx,0,fz);cam.position.set(P.x,15,P.z);cam.lookAt(P.x,0,P.z)}
+else if(m==4){car.updateMatrixWorld();cam.position.copy(car.localToWorld(V(0,1.15,P.l/2+.15)));cam.lookAt(car.localToWorld(V(0,.8,P.l/2+6)))}
+else if(m==5){cam.position.lerp(V(P.x+fz*9,3.2,P.z-fx*9),.12);cam.lookAt(P.x,.8,P.z)}
+else if(m==1){const d=P.l+3.2;cam.position.lerp(V(P.x-fx*d,4,P.z-fz*d),.12);cam.lookAt(P.x+fx*2,.8,P.z+fz*2)}
+else{const k=cam.aspect<1?1.25:1;cam.position.lerp(V(P.x+6*k,22*k,P.z-15*k),.1);cam.lookAt(cam.position.x-6*k,0,cam.position.z+15*k)}
+R.render(scene,cam);
+if(state=='play'&&P.v<-.3&&m!=2){const w=Math.round(VW*.3),h=Math.round(w*.42),x=(VW-w)/2,y=VH-h-55;car.updateMatrixWorld();mini.aspect=w/h;mini.up.set(0,1,0);mini.position.copy(car.localToWorld(V(0,1.2,-P.l/2-.15)));mini.lookAt(car.localToWorld(V(0,.2,-P.l/2-4)));mini.updateProjectionMatrix();
+R.setScissorTest(true);R.setScissor(x,y,w,h);R.setViewport(x,y,w,h);R.render(scene,mini);R.setScissorTest(false);R.setViewport(0,0,VW,VH)}
+if(m==2){mini.aspect=1;mini.updateProjectionMatrix();const n=Math.round(VH*.34),y=VH-n-55;mini.position.set(P.x,17,P.z);mini.up.set(fx,0,fz);mini.lookAt(P.x,0,P.z);
+u.glass.visible=true;R.setScissorTest(true);R.setScissor(8,y,n,n);R.setViewport(8,y,n,n);R.render(scene,mini);R.setScissorTest(false);R.setViewport(0,0,VW,VH)}}
+let VW,VH;let WX=0,amb=[],gear=1,sig=0,bt=0,blink=[],shown='';
+const gearName=()=>S.trans?(gear<0?'R':''+gear):P.v<-.1?'R':P.v<.1?'N':'D'+Math.min(3,1+Math.floor(P.v*3/CARS[S.car][4]));
+const tap=(id,fn)=>$(id).onpointerdown=e=>{e.preventDefault();audio();fn()};
+tap('tl',()=>sig=sig==1?0:1);tap('tr',()=>sig=sig==-1?0:-1);
+tap('gu',()=>{if(gear<0){if(Math.abs(P.v)<.5)gear=1}else gear=Math.min(3,gear+1)});
+tap('gd',()=>{if(gear>1)gear--;else if(Math.abs(P.v)<.5)gear=-1});
+let env,lamp,rain,guide,ST=0,wa=0,held=false,sensT=0,beepT=0;
+function extras(){const g=guide.geometry.attributes.position,d=P.v<-.1?-1:1;let x=P.x,z=P.z,h=P.h,n=0;
+const side=()=>[-1,1].map(e=>[x+e*P.w/2*Math.cos(h)+d*Math.sin(h)*P.l/2,z-e*P.w/2*Math.sin(h)+d*Math.cos(h)*P.l/2]);let prev=side();
+for(let i=0;i<16;i++){h+=d*.3/(P.l*.62)*Math.tan(ST*CARS[S.car][6]);x+=Math.sin(h)*d*.3;z+=Math.cos(h)*d*.3;const q=side();for(let e=0;e<2;e++)for(const v of[prev[e],q[e]])g.setXYZ(n++,v[0],.08,v[1]);prev=q}g.needsUpdate=true;guide.visible=state=='play';
+if(state!='play'||performance.now()-sensT<100)return;sensT=performance.now();
+const dist=e=>{for(let k=.2;k<=3;k+=.2){const c=P.l/2+k/2;if(obs.some(o=>overlap({x:P.x+Math.sin(P.h)*e*c,z:P.z+Math.cos(P.h)*e*c,a:P.h,w:P.w,l:k},o)))return k}return 9},f=dist(1),b=dist(-1),near=Math.min(f,b),t=v=>v>3?'—':v.toFixed(1)+'م';
+$('sens').textContent=`أمام ${t(f)} | خلف ${t(b)}`;if(near<=3&&Math.abs(P.v)>.1&&sensT-beepT>near*250){beepT=sensT;beep(near<.7?1500:950,.07,'square',.05)}}
+const wh=$('wheel');let pa=0;const ang=e=>{const q=wh.getBoundingClientRect();return Math.atan2(e.clientY-q.top-q.height/2,e.clientX-q.left-q.width/2)*180/PI};
+wh.onpointerdown=e=>{e.preventDefault();wh.setPointerCapture(e.pointerId);held=true;pa=ang(e)};
+wh.onpointermove=e=>{if(!held)return;const a=ang(e);let d=a-pa;d=((d+540)%360)-180;pa=a;wa=Math.max(-150,Math.min(150,wa+d))};
+wh.onpointerup=wh.onpointercancel=wh.onlostpointercapture=()=>held=false;
+function size(){const rot=innerHeight>innerWidth,st=document.body.style;VW=rot?innerHeight:innerWidth;VH=rot?innerWidth:innerHeight;st.position='fixed';st.top='0';st.left=rot?innerWidth+'px':'0';st.width=VW+'px';st.height=VH+'px';st.transformOrigin='0 0';st.transform=rot?'rotate(90deg)':'none';R.setSize(VW,VH);cam.aspect=VW/VH;cam.updateProjectionMatrix()}
+try{
+R=new THREE.WebGLRenderer({antialias:devicePixelRatio<2});R.setPixelRatio(Math.min(devicePixelRatio,1.5));R.shadowMap.enabled=true;
+boxG=new THREE.BoxGeometry(1,1,1);cam=new THREE.PerspectiveCamera(50,1,.5,200);document.body.prepend(R.domElement);
+onresize=size;size();load(0);show('menu');requestAnimationFrame(frame);
+}catch(e){$('ui').innerHTML='<h2>تعذّر تشغيل اللعبة</h2><p>تأكد من الإنترنت ومن دعم المتصفح لـ WebGL ثم أعد تحميل الصفحة.</p>'}
+</script></body></html>
